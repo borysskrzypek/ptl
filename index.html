@@ -287,7 +287,15 @@
                         }
                     });
                     
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) {
+                        let msg = `HTTP ${res.status}`;
+                        try {
+                            const errJson = await res.json();
+                            if(errJson && errJson.msg) msg += `: ${errJson.msg}`;
+                            else if(errJson && errJson.message) msg += `: ${errJson.message}`;
+                        } catch(jsonErr) {}
+                        throw new Error(msg);
+                    }
                     const json = await res.json();
                     return (json && json.length > 0) ? { id: json[0]._id, data: json[0].value } : null;
                 } catch (e) {
@@ -347,7 +355,20 @@
                 globalLoader.style.display = 'none';
                 renderScreen(1);
             } catch (e) {
-                document.getElementById('errorMsg').innerText = "Błąd połączenia z bazą!\nUpewnij się, że w RestDB włączony jest CORS (*).";
+                console.error("Init App Error:", e);
+                let msg = "Błąd połączenia z bazą!";
+
+                // RestDB na planie darmowym często nie zwraca nagłówków CORS przy błędzie 429 (Rate Limit).
+                // Przez to przeglądarka widzi to jako błąd "Failed to fetch" (CORS), a nie jako status 429.
+                if (e.message.includes("Failed to fetch") || e.message.includes("NetworkError")) {
+                     msg = "Błąd sieci (CORS).\n\nMożliwe przyczyny:\n1. WYCZERPANY LIMIT ZAPYTAŃ (RestDB Free) - to najczęstszy powód!\n2. Błędna konfiguracja CORS (*).\n3. Brak internetu.\n\nSpróbuj odczekać godzinę.";
+                } else if (e.message.includes("429")) {
+                    msg = "Limit zapytań do bazy wyczerpany (błąd 429).\nSpróbuj później lub odczekaj.";
+                } else {
+                    msg += `\n${e.message}`;
+                }
+
+                document.getElementById('errorMsg').innerText = msg;
                 document.getElementById('errorMsg').classList.remove('hidden');
             }
         }
