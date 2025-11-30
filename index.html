@@ -258,10 +258,11 @@
     </div>
 
     <script>
-        // --- KONFIGURACJA RESTDB (WERSJA GITHUB - BEZ PROXY) ---
+        // --- KONFIGURACJA JSONBLOB (Zastępstwo za RestDB) ---
         const CONFIG = {
-            apiKey: "ef58da96be89096378f21c379648f1b09861b", 
-            url: "https://hmitpl-e859.restdb.io/rest/storage" 
+            // ID bloba utworzonego na jsonblob.com
+            blobId: "019ad477-3998-7db9-9c9c-77ab9a1cf9bb",
+            url: "https://jsonblob.com/api/jsonBlob/019ad477-3998-7db9-9c9c-77ab9a1cf9bb"
         };
         // --------------------------------------------------------
 
@@ -272,44 +273,70 @@
         let localRecipes = {};
         let localNotes = {};
         let currentScreenId = 1;
+        let blobCache = {};
 
-        // --- BAZA DANYCH (CZYSTY FETCH) ---
+        // --- BAZA DANYCH (JSONBLOB) ---
         const DB = {
-            async get(keyName) {
+            async fetchBlob() {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 5000);
                 try {
-                    const q = JSON.stringify({ key: keyName });
-                    const res = await fetch(`${CONFIG.url}?q=${q}`, {
+                    // Dodajemy timestamp aby uniknąć cache'owania bez użycia nagłówka Cache-Control, który może psuć CORS
+                    const res = await fetch(`${CONFIG.url}?_t=${Date.now()}`, {
                         method: 'GET',
+                        signal: controller.signal,
                         headers: { 
-                            'x-apikey': CONFIG.apiKey,
-                            'content-type': 'application/json',
-                            'cache-control': 'no-cache'
+                            'Accept': 'application/json'
                         }
                     });
-                    
+                    clearTimeout(timeoutId);
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const json = await res.json();
-                    return (json && json.length > 0) ? { id: json[0]._id, data: json[0].value } : null;
+                    return await res.json();
+                } catch(e) {
+                    throw e;
+                }
+            },
+
+            async get(keyName) {
+                try {
+                    // Pobieramy cały blob
+                    const data = await this.fetchBlob();
+                    blobCache = data; // Cache'ujemy stan
+                    // Zwracamy tylko interesującą część
+                    return { data: data[keyName] || null };
                 } catch (e) {
-                    console.error("DB Get Error:", e);
+                    console.warn(`DB Get Error (${keyName}):`, e);
                     throw e;
                 }
             },
 
             async save(keyName, dataObj) {
+                // Zawsze zapisz lokalnie
                 try {
-                    const existing = await this.get(keyName);
-                    const payload = { key: keyName, value: dataObj };
-                    const method = existing ? 'PUT' : 'POST';
-                    const url = existing ? `${CONFIG.url}/${existing.id}` : CONFIG.url;
+                    localStorage.setItem(keyName, JSON.stringify(dataObj));
+                } catch(err) { console.error("LocalStorage Save Error:", err); }
 
-                    const res = await fetch(url, {
-                        method: method,
+                try {
+                    // 1. Pobierz aktualny stan (aby nie nadpisać innych kluczy)
+                    let currentData = {};
+                    try {
+                        currentData = await this.fetchBlob();
+                    } catch(e) {
+                        currentData = blobCache; // Fallback do cache jeśli pobranie nie pyknie, ale to ryzykowne
+                    }
+
+                    // 2. Zaktualizuj klucz
+                    currentData[keyName] = dataObj;
+                    blobCache = currentData;
+
+                    // 3. Wyślij cały blob (PUT)
+                    const res = await fetch(CONFIG.url, {
+                        method: 'PUT',
                         headers: { 
-                            'x-apikey': CONFIG.apiKey,
-                            'content-type': 'application/json'
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
                         },
-                        body: JSON.stringify(payload)
+                        body: JSON.stringify(currentData)
                     });
                     return res.ok;
                 } catch (e) {
@@ -323,33 +350,68 @@
         const globalLoader = document.getElementById('globalLoader');
 
         async function initApp() {
+            // Domyślne dane
+            const defaultRecipes = {
+                "Standard_MF_1": {
+                    name: "Standard_MF_1", membran: "MF", modul: "Lewy", zas: "TC1",
+                    trasa_p: "Bufor 2", trasa_r: "Bufor 1",
+                    pump_feed: "ciśnienie", val_pressure: "3.5",
+                    pump_circ: "Stała wartość", val_rpm: "80",
+                    al_p_min: "100", al_p_max: "500"
+                }
+            };
+
+            let isOffline = false;
+
+            // Próba pobrania z bazy
             try {
-                const recData = await DB.get(KEY_RECIPES);
-                const noteData = await DB.get(KEY_NOTES);
+                // Pobieramy raz cały blob na start
+                const blobData = await DB.fetchBlob();
+                blobCache = blobData;
 
-                // Przywracamy Twoje domyślne dane
-                const defaultRecipes = {
-                    "Standard_MF_1": {
-                        name: "Standard_MF_1", membran: "MF", modul: "Lewy", zas: "TC1", 
-                        trasa_p: "Bufor 2", trasa_r: "Bufor 1",
-                        pump_feed: "ciśnienie", val_pressure: "3.5",
-                        pump_circ: "Stała wartość", val_rpm: "80",
-                        al_p_min: "100", al_p_max: "500"
-                    }
-                };
+                const recData = blobData[KEY_RECIPES];
+                const noteData = blobData[KEY_NOTES];
 
-                localRecipes = recData ? recData.data : defaultRecipes;
-                localNotes = noteData ? noteData.data : {};
+                // Sprawdzamy czy pobrane dane są obiektem i mają klucze
+                if (recData && Object.keys(recData).length > 0) {
+                    localRecipes = recData;
+                    localStorage.setItem(KEY_RECIPES, JSON.stringify(localRecipes));
+                } else {
+                    localRecipes = defaultRecipes;
+                }
 
-                if (!recData) await DB.save(KEY_RECIPES, localRecipes);
-                if (!noteData) await DB.save(KEY_NOTES, localNotes);
+                if (noteData) {
+                    localNotes = noteData;
+                    localStorage.setItem(KEY_NOTES, JSON.stringify(localNotes));
+                } else {
+                    localNotes = {};
+                }
 
-                globalLoader.style.display = 'none';
-                renderScreen(1);
             } catch (e) {
-                document.getElementById('errorMsg').innerText = "Błąd połączenia z bazą!\nUpewnij się, że w RestDB włączony jest CORS (*).";
-                document.getElementById('errorMsg').classList.remove('hidden');
+                console.log("Przejście w tryb OFFLINE (Błąd połączenia/CORS/Limit)");
+                isOffline = true;
+
+                // Ładowanie z LocalStorage lub Defaults
+                const cachedRecipes = localStorage.getItem(KEY_RECIPES);
+                localRecipes = cachedRecipes ? JSON.parse(cachedRecipes) : defaultRecipes;
+
+                const cachedNotes = localStorage.getItem(KEY_NOTES);
+                localNotes = cachedNotes ? JSON.parse(cachedNotes) : {};
             }
+
+            // UI Update
+            if (isOffline) {
+                const dbStatus = document.getElementById('dbStatus');
+                if(dbStatus) {
+                    dbStatus.className = "flex items-center gap-2 text-xs text-orange-400 font-bold";
+                    dbStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-orange-500"></span> OFFLINE (Lokalnie)';
+                }
+                // Pokaż powiadomienie o trybie offline w tooltipie lub console, ale nie blokuj
+                console.warn("Aplikacja działa w trybie Offline.");
+            }
+
+            globalLoader.style.display = 'none';
+            renderScreen(1);
         }
 
         // --- NOTATKI ---
