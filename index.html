@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prototyp HMI - TP700 Comfort (GitHub Full)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Stylizacja specyficzna dla HMI */
+        @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap');
+
+        body {
+            font-family: 'Roboto', sans-serif;
+            background-color: #f0f2f5;
+            overflow: hidden; /* Zapobiegamy przewijaniu całego okna */
+        }
+
+        /* Loading Overlay */
+        #globalLoader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.95); z-index: 9999;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+        }
+        .spinner {
+            border: 8px solid #f3f3f3; border-top: 8px solid #004b93;
+            border-radius: 50%; width: 60px; height: 60px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Symulacja wyglądu przycisków WinCC / Siemens */
+        .hmi-button {
+            background: linear-gradient(to bottom, #e0e0e0 0%, #d1d1d1 50%, #b0b0b0 100%);
+            border: 1px solid #707070;
+            box-shadow: 2px 2px 4px rgba(0,0,0,0.3), inset 1px 1px 2px rgba(255,255,255,0.8);
+            color: #333;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.1s;
+            text-align: center;
+            line-height: 1.2;
+            user-select: none;
+        }
+
+        .hmi-button:active {
+            background: linear-gradient(to bottom, #a0a0a0 0%, #c0c0c0 100%);
+            box-shadow: inset 2px 2px 4px rgba(0,0,0,0.4);
+            transform: translateY(1px);
+        }
+
+        /* Inputy HMI - Białe tło, cień wewnątrz */
+        .hmi-input {
+            background-color: white;
+            border: 1px solid #707070;
+            box-shadow: inset 1px 1px 3px rgba(0,0,0,0.2);
+            padding: 4px 8px;
+            font-family: 'Roboto', sans-serif;
+            font-size: 14px;
+            outline: none;
+        }
+        .hmi-input:focus {
+            border: 2px solid #004b93;
+        }
+
+        /* Select HMI */
+        .hmi-select {
+            background-color: white;
+            border: 1px solid #707070;
+            padding: 4px;
+            font-size: 14px;
+        }
+
+        /* Przycisk systemowy (np. nawigacja dolna) */
+        .hmi-sys-btn {
+            background: linear-gradient(to bottom, #4a5568 0%, #2d3748 100%);
+            color: white;
+            border: 1px solid #1a202c;
+        }
+
+        /* Ramka panelu TP700 */
+        .device-bezel {
+            background-color: #2d3748;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+            padding: 30px 40px; /* Margines na ramkę */
+            position: relative;
+        }
+
+        /* Ekran właściwy 800x480 */
+        .hmi-screen {
+            width: 800px;
+            height: 480px;
+            background-color: #c0c0c0; /* Standardowe szare tło WinCC */
+            position: relative;
+            overflow: hidden;
+            border: 2px solid #1a202c;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+        }
+
+        /* Popup systemowy HMI */
+        .hmi-popup-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        .hmi-popup-window {
+            background: #e0e0e0;
+            border: 2px solid #4a5568;
+            width: 400px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            padding: 2px;
+        }
+        .hmi-popup-header {
+            background: #004b93;
+            color: white;
+            padding: 5px 10px;
+            font-weight: bold;
+            font-size: 14px;
+        }
+        .hmi-popup-content {
+            padding: 20px;
+            text-align: center;
+            min-height: 100px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* Logo symulowane */
+        .brand-logo {
+            position: absolute;
+            bottom: 8px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.3);
+            font-weight: bold;
+            font-size: 14px;
+            letter-spacing: 2px;
+        }
+
+        /* Tooltip dla inżyniera */
+        .dev-tooltip {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.85);
+            color: #fff;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            pointer-events: none;
+            z-index: 2000;
+            max-width: 250px;
+            display: none;
+            border: 1px solid #4fd1c5;
+        }
+        
+        /* Obszar scrollowany dla list */
+        .scroll-area {
+            scrollbar-width: thin;
+            scrollbar-color: #cbd5e0 #edf2f7;
+        }
+        .scroll-area::-webkit-scrollbar {
+            width: 8px;
+        }
+        .scroll-area::-webkit-scrollbar-track {
+            background: #edf2f7; 
+        }
+        .scroll-area::-webkit-scrollbar-thumb {
+            background-color: #cbd5e0; 
+            border-radius: 20px; 
+        }
+
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+
+    <div id="globalLoader">
+        <div class="spinner mb-4"></div>
+        <div class="text-xl font-bold text-slate-700">Łączenie z bazą danych...</div>
+        <div class="text-sm text-slate-500 mt-2">Pobieranie pełnej konfiguracji HMI</div>
+        <div id="errorMsg" class="text-red-500 font-bold mt-4 hidden text-center px-4"></div>
+    </div>
+
+    <header class="bg-slate-800 text-white p-3 shadow-md flex justify-between items-center z-10">
+        <h1 class="text-xl font-bold flex items-center gap-2">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+            Prototyp GUI - Wytyczne dla Automatyka
+        </h1>
+        <div class="flex items-center gap-4">
+            <div id="dbStatus" class="flex items-center gap-2 text-xs text-green-400">
+                <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> DB Online (GitHub)
+            </div>
+            <div class="text-sm text-slate-400">Panel: TP700 Comfort</div>
+        </div>
+    </header>
+
+    <div class="flex-1 flex overflow-hidden">
+        
+        <div class="w-1/4 min-w-[300px] bg-white border-r border-slate-200 flex flex-col shadow-inner z-10">
+            <div class="p-4 bg-slate-100 border-b border-slate-200 font-semibold text-slate-700 flex justify-between items-center">
+                <span>📝 Uwagi (Ekran <span id="noteScreenId">1</span>)</span>
+                <span id="saveStatus" class="text-xs font-bold text-orange-500 hidden">Zapisywanie...</span>
+            </div>
+            <textarea id="notesArea" class="flex-1 p-4 resize-none focus:outline-none text-sm leading-relaxed text-slate-700 font-mono" placeholder="Ładowanie notatek..."></textarea>
+            <div class="p-2 bg-slate-50 text-xs text-slate-400 border-t text-center">
+                Notatki są synchronizowane z chmurą
+            </div>
+        </div>
+
+        <div class="flex-1 bg-slate-200 flex items-center justify-center relative overflow-auto p-8">
+            
+            <div class="device-bezel">
+                <div class="flex justify-between items-center mb-2 px-2">
+                    <div class="text-xs text-slate-500 font-mono">SIEMENS</div>
+                    <div class="text-xs text-slate-500 font-mono" id="screenNumberDisplay">Ekran: 1</div>
+                </div>
+
+                <div id="hmiScreen" class="hmi-screen relative">
+                    </div>
+
+                <div id="hmiPopup" class="hmi-popup-overlay hidden">
+                    <div class="hmi-popup-window">
+                        <div id="hmiPopupHeader" class="hmi-popup-header">Komunikat</div>
+                        <div class="hmi-popup-content">
+                            <div id="hmiPopupText" class="mb-4 text-gray-800">Treść komunikatu...</div>
+                            <div id="hmiPopupButtons" class="flex gap-4 w-full justify-center flex-wrap">
+                                </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="brand-logo">SIMATIC HMI</div>
+            </div>
+
+            <div id="actionTooltip" class="dev-tooltip">
+                <div class="font-bold text-teal-300 mb-1">Akcja / Zmienna:</div>
+                <div id="tooltipContent"></div>
+            </div>
+        </div>
+
+        <div class="w-1/4 min-w-[300px] bg-white border-l border-slate-200 flex flex-col shadow-inner z-10">
+            <div class="p-4 bg-slate-100 border-b border-slate-200 font-semibold text-slate-700">
+                👆 Interaktywne obiekty (Aktualny ekran)
+            </div>
+            <div id="objectsList" class="flex-1 p-4 overflow-y-auto scroll-area space-y-3">
+                <p class="text-sm text-gray-400 italic">Brak interaktywnych obiektów.</p>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- KONFIGURACJA RESTDB (WERSJA GITHUB - BEZ PROXY) ---
+        const CONFIG = {
+            apiKey: "ef58da96be89096378f21c379648f1b09861b", 
+            url: "https://hmitpl-e859.restdb.io/rest/storage" 
+        };
+        // --------------------------------------------------------
+
+        // Stałe klucze
+        const KEY_RECIPES = "hmi_recipes_shared";
+        const KEY_NOTES = "hmi_notes_shared";
+
+        let localRecipes = {};
+        let localNotes = {};
+        let currentScreenId = 1;
+
+        // --- BAZA DANYCH (CZYSTY FETCH) ---
+        const DB = {
+            async get(keyName) {
+                try {
+                    const q = JSON.stringify({ key: keyName });
+                    const res = await fetch(`${CONFIG.url}?q=${q}`, {
+                        method: 'GET',
+                        headers: { 
+                            'x-apikey': CONFIG.apiKey,
+                            'content-type': 'application/json',
+                            'cache-control': 'no-cache'
+                        }
+                    });
+                    
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const json = await res.json();
+                    return (json && json.length > 0) ? { id: json[0]._id, data: json[0].value } : null;
+                } catch (e) {
+                    console.error("DB Get Error:", e);
+                    throw e;
+                }
+            },
+
+            async save(keyName, dataObj) {
+                try {
+                    const existing = await this.get(keyName);
+                    const payload = { key: keyName, value: dataObj };
+                    const method = existing ? 'PUT' : 'POST';
+                    const url = existing ? `${CONFIG.url}/${existing.id}` : CONFIG.url;
+
+                    const res = await fetch(url, {
+                        method: method,
+                        headers: { 
+                            'x-apikey': CONFIG.apiKey,
+                            'content-type': 'application/json'
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    return res.ok;
+                } catch (e) {
+                    console.error("DB Save Error:", e);
+                    return false;
+                }
+            }
+        };
+
+        // --- INICJALIZACJA ---
+        const globalLoader = document.getElementById('globalLoader');
+
+        async function initApp() {
+            try {
+                const recData = await DB.get(KEY_RECIPES);
+                const noteData = await DB.get(KEY_NOTES);
+
+                // Przywracamy Twoje domyślne dane
+                const defaultRecipes = {
+                    "Standard_MF_1": {
+                        name: "Standard_MF_1", membran: "MF", modul: "Lewy", zas: "TC1", 
+                        trasa_p: "Bufor 2", trasa_r: "Bufor 1",
+                        pump_feed: "ciśnienie", val_pressure: "3.5",
+                        pump_circ: "Stała wartość", val_rpm: "80",
+                        al_p_min: "100", al_p_max: "500"
+                    }
+                };
+
+                localRecipes = recData ? recData.data : defaultRecipes;
+                localNotes = noteData ? noteData.data : {};
+
+                if (!recData) await DB.save(KEY_RECIPES, localRecipes);
+                if (!noteData) await DB.save(KEY_NOTES, localNotes);
+
+                globalLoader.style.display = 'none';
+                renderScreen(1);
+            } catch (e) {
+                document.getElementById('errorMsg').innerText = "Błąd połączenia z bazą!\nUpewnij się, że w RestDB włączony jest CORS (*).";
+                document.getElementById('errorMsg').classList.remove('hidden');
+            }
+        }
+
+        // --- NOTATKI ---
+        const notesArea = document.getElementById('notesArea');
+        const saveStatus = document.getElementById('saveStatus');
+        let noteTimeout = null;
+
+        notesArea.addEventListener('input', () => {
+            localNotes[currentScreenId] = notesArea.value;
+            saveStatus.innerText = "Zapisywanie...";
+            saveStatus.classList.remove('hidden', 'text-green-600');
+            saveStatus.classList.add('text-orange-500');
+
+            clearTimeout(noteTimeout);
+            noteTimeout = setTimeout(async () => {
+                await DB.save(KEY_NOTES, localNotes);
+                saveStatus.innerText = "Zapisano w chmurze";
+                saveStatus.classList.replace('text-orange-500', 'text-green-600');
+                setTimeout(() => saveStatus.classList.add('hidden'), 2000);
+            }, 1000);
+        });
+
+        function loadNotesForScreen(screenId) {
+            document.getElementById('noteScreenId').innerText = screenId;
+            notesArea.value = localNotes[screenId] || "";
+        }
+
+        // --- DANE EKRANÓW (TWOJA PEŁNA STRUKTURA) ---
+        const hmiData = {
+            screens: {
+                1: {
+                    id: 1,
+                    name: "Ekran Startowy",
+                    background: "#c0c0c0",
+                    elements: [
+                        { type: 'rect', x: 0, y: 0, w: 800, h: 60, bg: '#004b93', border: 'none' }, 
+                        { type: 'text', content: 'LINIA PRODUKCYJNA NR 1', x: 20, y: 15, size: 24, color: 'white', bold: true },
+                        { type: 'text', content: 'ONLINE (GitHub)', x: 600, y: 20, size: 16, color: '#4ade80', bold: true },
+                        
+                        { type: 'button', label: 'START PROCESU', x: 150, y: 120, w: 200, h: 100, actionDescription: 'Start procesu', targetScreen: 2, class: 'font-bold text-lg' },
+                        { type: 'button', label: 'USTAWIENIA', x: 450, y: 120, w: 200, h: 100, actionDescription: 'Menu ustawień', targetScreen: 10 },
+                        { type: 'button', label: 'ALARMY', x: 150, y: 260, w: 200, h: 100, actionDescription: 'Ekran alarmów', targetScreen: 50 },
+                        { type: 'button', label: 'SERWIS / LOGOWANIE', x: 450, y: 260, w: 200, h: 100, actionDescription: 'Logowanie', targetScreen: 90 },
+
+                        { type: 'rect', x: 0, y: 440, w: 800, h: 40, bg: '#e0e0e0', border: '1px solid #999' },
+                        { type: 'text', content: 'Status: Maszyna gotowa do pracy', x: 10, y: 450, size: 14, color: '#333' }
+                    ]
+                },
+                10: { 
+                    id: 10, 
+                    name: "Menu Ustawień", 
+                    elements: [
+                        { type: 'rect', x: 0, y: 0, w: 800, h: 60, bg: '#004b93', border: 'none' },
+                        { type: 'text', content: 'USTAWIENIA SYSTEMU', x: 20, y: 15, size: 24, color: 'white', bold: true },
+                        
+                        { type: 'button', label: 'USTAWIENIA OGÓLNE', x: 50, y: 120, w: 220, h: 120, targetScreen: 11, actionDescription: 'Konfiguracja ogólna' },
+                        { type: 'button', label: 'KONFIGURATOR PROCESU', x: 290, y: 120, w: 220, h: 120, targetScreen: 12, actionDescription: 'Edycja receptur' },
+                        { type: 'button', label: 'KALIBRACJA CZUJNIKÓW', x: 530, y: 120, w: 220, h: 120, targetScreen: 13, actionDescription: 'Kalibracja' },
+                        { type: 'button', label: 'POWRÓT', x: 680, y: 400, w: 100, h: 60, targetScreen: 1, actionDescription: 'Powrót do menu głównego', class: 'hmi-sys-btn' }
+                    ] 
+                },
+                12: {
+                    id: 12,
+                    name: "Konfigurator Procesu",
+                    elements: [
+                         { type: 'rect', x: 0, y: 0, w: 800, h: 60, bg: '#5c6bc0', border: 'none' },
+                         { type: 'text', content: 'KONFIGURATOR PROCESU (RECEPTURY)', x: 20, y: 15, size: 24, color: 'white', bold: true },
+                         
+                         // --- LEWA KOLUMNA: Ogólne i Trasy ---
+                         { type: 'text', content: 'USTAWIENIA OGÓLNE', x: 20, y: 70, size: 14, color: '#004b93', bold: true },
+                         
+                         { type: 'text', content: 'Nazwa procesu:', x: 20, y: 100, size: 14 },
+                         { type: 'input', id: 'inp_name', x: 160, y: 95, w: 200, h: 30, placeholder: 'Nazwa receptury...', actionDescription: 'Klucz unikalny receptury' },
+
+                         { type: 'text', content: 'Rodzaj membran:', x: 20, y: 140, size: 14 },
+                         { type: 'select', id: 'sel_membran', x: 160, y: 135, w: 200, h: 30, options: ['MF', 'UF', 'NF'], actionDescription: 'Lista wyboru typu membrany' },
+
+                         { type: 'text', content: 'Używany moduł:', x: 20, y: 180, size: 14 },
+                         { type: 'select', id: 'sel_modul', x: 160, y: 175, w: 200, h: 30, options: ['Lewy', 'Środkowy', 'Prawy'], actionDescription: 'Wybór aktywnego modułu' },
+
+                         { type: 'text', content: 'Zasilanie surowca:', x: 20, y: 220, size: 14 },
+                         { type: 'select', id: 'sel_zas', x: 160, y: 215, w: 200, h: 30, options: ['TC1', 'Wężem na tablice', 'Bufor 1', 'Bufor 2'], actionDescription: 'Wybór źródła surowca' },
+
+                         { type: 'text', content: 'TRASY I ZRZUTY', x: 20, y: 270, size: 14, color: '#004b93', bold: true },
+
+                         { type: 'text', content: 'Trasa permeatu:', x: 20, y: 300, size: 14 },
+                         { type: 'select', id: 'sel_trasa_p', x: 160, y: 295, w: 200, h: 30, options: ['Bufor 2', 'Bufor 3', 'Zrzut do kanału'], actionDescription: 'Sterowanie zaworami wyjścia permeatu' },
+
+                         { type: 'text', content: 'Trasa retentatu:', x: 20, y: 340, size: 14 },
+                         { type: 'select', id: 'sel_trasa_r', x: 160, y: 335, w: 200, h: 30, options: ['Bufor 1', 'Zrzut do kanału'], actionDescription: 'Sterowanie zaworami wyjścia retentatu' },
+
+
+                         // --- PRAWA KOLUMNA: Pompy i Alarmy ---
+                         
+                         { type: 'text', content: 'STEROWANIE POMPAMI', x: 400, y: 70, size: 14, color: '#004b93', bold: true },
+                         
+                         { type: 'text', content: 'Pompa podająca:', x: 400, y: 100, size: 14 },
+                         { type: 'select', id: 'pump_feed_mode', x: 550, y: 95, w: 200, h: 30, options: ['ciśnienie', 'poziom TC1', 'wydajność permeatu'], actionDescription: 'Wybór trybu sterowania pompy podającej' },
+                         
+                         { type: 'input', id: 'inp_pressure', x: 550, y: 130, w: 100, h: 30, placeholder: '0-10 Bar', hidden: false, actionDescription: 'Zadane Ciśnienie' }, 
+                         { type: 'input', id: 'inp_level', x: 550, y: 130, w: 100, h: 30, placeholder: '0-100 %', hidden: true, actionDescription: 'Zadany Poziom' },
+                         { type: 'input', id: 'inp_flow', x: 550, y: 130, w: 100, h: 30, placeholder: '0-2000 l', hidden: true, actionDescription: 'Zadana Wydajność' },
+
+                         { type: 'text', content: 'Pompa obiegowa:', x: 400, y: 170, size: 14 },
+                         { type: 'select', id: 'pump_circ_mode', x: 550, y: 165, w: 200, h: 30, options: ['Pressure drop', 'Stała wartość'], actionDescription: 'Wybór trybu pompy obiegowej' },
+                         
+                         { type: 'input', id: 'inp_rpm', x: 550, y: 200, w: 100, h: 30, placeholder: '0-100 %', hidden: true, actionDescription: 'Zadane Obroty' },
+
+
+                         // ALARMY
+                         { type: 'text', content: 'LIMITY ALARMOWE (Min / Max)', x: 400, y: 250, size: 14, color: '#b91c1c', bold: true },
+
+                         { type: 'text', content: 'Przepływ Permeat [l/h]:', x: 400, y: 280, size: 12 },
+                         { type: 'input', id: 'inp_al_perm_min', x: 550, y: 275, w: 80, h: 25, placeholder: 'Min', actionDescription: 'Alarm Min przepływu permeatu' },
+                         { type: 'input', id: 'inp_al_perm_max', x: 640, y: 275, w: 80, h: 25, placeholder: 'Max', actionDescription: 'Alarm Max przepływu permeatu' },
+
+                         { type: 'text', content: 'Przepływ Retentat [l/h]:', x: 400, y: 310, size: 12 },
+                         { type: 'input', id: 'inp_al_ret_min', x: 550, y: 305, w: 80, h: 25, placeholder: 'Min', actionDescription: 'Alarm Min przepływu retentatu' },
+                         { type: 'input', id: 'inp_al_ret_max', x: 640, y: 305, w: 80, h: 25, placeholder: 'Max', actionDescription: 'Alarm Max przepływu retentatu' },
+
+                         { type: 'text', content: 'Temperatura [°C]:', x: 400, y: 340, size: 12 },
+                         { type: 'input', id: 'inp_al_temp_min', x: 550, y: 335, w: 80, h: 25, placeholder: 'Min', actionDescription: 'Alarm Min temperatury' },
+                         { type: 'input', id: 'inp_al_temp_max', x: 640, y: 335, w: 80, h: 25, placeholder: 'Max', actionDescription: 'Alarm Max temperatury' },
+
+                         // BUTTONS
+                         { type: 'button', label: 'USUŃ RECEPTURĘ', x: 20, y: 400, w: 120, h: 60, id: 'btn_delete', actionDescription: 'Usuwa recepturę', class: 'font-bold bg-red-300 border-red-500' },
+                         { type: 'button', label: 'WCZYTAJ', x: 430, y: 400, w: 120, h: 60, id: 'btn_load', actionDescription: 'Otwiera listę', class: 'font-bold bg-blue-200' },
+                         { type: 'button', label: 'ZAPISZ', x: 560, y: 400, w: 110, h: 60, id: 'btn_save', actionDescription: 'Nadpisuje lub tworzy', class: 'font-bold bg-green-300' },
+                         { type: 'button', label: 'POWRÓT', x: 680, y: 400, w: 100, h: 60, targetScreen: 10, actionDescription: 'Powrót', class: 'hmi-sys-btn' }
+                    ]
+                },
+                11: { id: 11, name: "Ustawienia Ogólne", elements: [{ type: 'button', label: 'POWRÓT', x: 680, y: 400, targetScreen: 10 }] },
+                13: { id: 13, name: "Kalibracja Czujników", elements: [{ type: 'button', label: 'POWRÓT', x: 680, y: 400, targetScreen: 10 }] },
+                2: { id: 2, name: "Ekran Procesu", elements: [{ type: 'button', label: 'POWRÓT', x: 680, y: 400, targetScreen: 1 }] },
+                50: { id: 50, name: "Alarmy", elements: [{ type: 'button', label: 'POWRÓT', x: 680, y: 400, targetScreen: 1 }] },
+                90: { id: 90, name: "Serwis", elements: [{ type: 'button', label: 'POWRÓT', x: 680, y: 400, targetScreen: 1 }] }
+            }
+        };
+
+        const screenContainer = document.getElementById('hmiScreen');
+        const objectsList = document.getElementById('objectsList');
+        const tooltip = document.getElementById('actionTooltip');
+        const tooltipContent = document.getElementById('tooltipContent');
+        const screenNumDisplay = document.getElementById('screenNumberDisplay');
+        const popup = document.getElementById('hmiPopup');
+        const popupHeader = document.getElementById('hmiPopupHeader');
+        const popupText = document.getElementById('hmiPopupText');
+        const popupButtons = document.getElementById('hmiPopupButtons');
+
+        function renderScreen(screenId) {
+            currentScreenId = screenId;
+            const screenData = hmiData.screens[screenId];
+            
+            screenContainer.innerHTML = '';
+            objectsList.innerHTML = '';
+            popup.classList.add('hidden');
+            
+            screenContainer.style.backgroundColor = screenData.background || '#c0c0c0';
+            screenNumDisplay.innerText = `Ekran: ${screenId} - ${screenData.name}`;
+
+            loadNotesForScreen(screenId);
+
+            screenData.elements.forEach((el, index) => {
+                let domEl;
+
+                if (el.type === 'input') {
+                    domEl = document.createElement('input');
+                    domEl.type = 'text'; domEl.className = 'hmi-input';
+                    if(el.placeholder) domEl.placeholder = el.placeholder;
+                }
+                else if (el.type === 'select') {
+                    domEl = document.createElement('select');
+                    domEl.className = 'hmi-select';
+                    if(el.options) {
+                        el.options.forEach(opt => {
+                            const option = document.createElement('option');
+                            option.value = opt; option.innerText = opt;
+                            domEl.appendChild(option);
+                        });
+                    }
+                }
+                else domEl = document.createElement('div');
+                
+                domEl.style.position = 'absolute';
+                domEl.style.left = `${el.x}px`; domEl.style.top = `${el.y}px`;
+                if(el.w) domEl.style.width = `${el.w}px`;
+                if(el.h) domEl.style.height = `${el.h}px`;
+                domEl.style.zIndex = index;
+                if(el.id) domEl.id = el.id;
+                if(el.hidden) domEl.style.display = 'none';
+
+                if (el.type === 'rect') { domEl.style.backgroundColor = el.bg; domEl.style.border = el.border; } 
+                else if (el.type === 'text') {
+                    domEl.innerText = el.content; domEl.style.fontSize = `${el.size || 12}px`;
+                    domEl.style.color = el.color || 'black';
+                    if (el.bold) domEl.style.fontWeight = 'bold';
+                    domEl.style.pointerEvents = 'none';
+                }
+                else if (el.type === 'button') {
+                    domEl.className = `hmi-button text-sm ${el.class || ''}`;
+                    if (el.targetScreen) domEl.onclick = () => renderScreen(el.targetScreen);
+                    domEl.innerText = el.label;
+                }
+
+                if (el.actionDescription) {
+                    domEl.addEventListener('mouseenter', (e) => showTooltip(e, el.actionDescription));
+                    domEl.addEventListener('mouseleave', hideTooltip);
+                    domEl.addEventListener('mousemove', moveTooltip);
+                    addRightPanelItem(el, domEl);
+                }
+
+                screenContainer.appendChild(domEl);
+            });
+
+            if (screenId === 12) setupScreen12Logic();
+        }
+
+        // --- PEŁNA LOGIKA EKRANU 12 (POMPY I UKRYWANIE) ---
+
+        function setupScreen12Logic() {
+            const feedSelect = document.getElementById('pump_feed_mode');
+            const inpPressure = document.getElementById('inp_pressure');
+            const inpLevel = document.getElementById('inp_level');
+            const inpFlow = document.getElementById('inp_flow');
+            
+            const updateFeed = () => {
+                inpPressure.style.display = 'none'; inpLevel.style.display = 'none'; inpFlow.style.display = 'none';
+                if (feedSelect.value === 'ciśnienie') inpPressure.style.display = 'block';
+                else if (feedSelect.value === 'poziom TC1') inpLevel.style.display = 'block';
+                else if (feedSelect.value === 'wydajność permeatu') inpFlow.style.display = 'block';
+            };
+            if(feedSelect) feedSelect.addEventListener('change', updateFeed);
+
+            const circSelect = document.getElementById('pump_circ_mode');
+            const inpRpm = document.getElementById('inp_rpm');
+            const updateCirc = () => {
+                inpRpm.style.display = 'none';
+                if (circSelect.value === 'Stała wartość') inpRpm.style.display = 'block';
+            };
+            if(circSelect) circSelect.addEventListener('change', updateCirc);
+
+            // ZAPISZ
+            document.getElementById('btn_save').onclick = async () => {
+                const name = document.getElementById('inp_name').value.trim();
+                if (!name) return showPopup("Błąd", "Brak nazwy!", [{text:"OK", cb: closePopup}]);
+
+                showPopup("Proszę czekać...", "Wysyłanie danych do bazy...", []); 
+
+                localRecipes[name] = {
+                    name: name,
+                    membran: document.getElementById('sel_membran').value,
+                    modul: document.getElementById('sel_modul').value,
+                    zas: document.getElementById('sel_zas').value,
+                    trasa_p: document.getElementById('sel_trasa_p').value,
+                    trasa_r: document.getElementById('sel_trasa_r').value,
+                    pump_feed: feedSelect.value,
+                    val_pressure: inpPressure.value,
+                    val_level: inpLevel.value,
+                    val_flow: inpFlow.value,
+                    pump_circ: circSelect.value,
+                    val_rpm: inpRpm.value,
+                    al_p_min: document.getElementById('inp_al_perm_min').value,
+                    al_p_max: document.getElementById('inp_al_perm_max').value,
+                    al_r_min: document.getElementById('inp_al_ret_min').value,
+                    al_r_max: document.getElementById('inp_al_ret_max').value,
+                    al_t_min: document.getElementById('inp_al_temp_min').value,
+                    al_t_max: document.getElementById('inp_al_temp_max').value
+                };
+
+                const success = await DB.save(KEY_RECIPES, localRecipes);
+                closePopup();
+                
+                if(success) showPopup("Sukces", "Receptura zapisana w chmurze.", [{text:"OK", cb: closePopup}]);
+                else showPopup("Błąd", "Nie udało się połączyć z bazą.", [{text:"OK", cb: closePopup}]);
+            };
+
+            // WCZYTAJ
+            document.getElementById('btn_load').onclick = async () => {
+                showPopup("Pobieranie...", "Synchronizacja z bazą...", []);
+                
+                const remoteData = await DB.get(KEY_RECIPES);
+                if(remoteData) localRecipes = remoteData.data;
+                closePopup();
+
+                const keys = Object.keys(localRecipes);
+                if (keys.length === 0) return showPopup("Info", "Baza receptur jest pusta.", [{text:"OK", cb: closePopup}]);
+
+                const buttons = keys.map(key => ({
+                    text: key,
+                    class: 'w-full mb-1 bg-slate-200 hover:bg-slate-300',
+                    cb: () => { loadRecipeToForm(localRecipes[key]); closePopup(); }
+                }));
+                buttons.push({text: "ANULUJ", class: "mt-4 bg-red-200", cb: closePopup});
+
+                showPopup("Wybierz recepturę", "", buttons);
+            };
+
+            // USUŃ
+            document.getElementById('btn_delete').onclick = () => {
+                const name = document.getElementById('inp_name').value.trim();
+                if (!localRecipes[name]) return showPopup("Błąd", "Taka receptura nie istnieje.", [{text:"OK", cb: closePopup}]);
+
+                showPopup("Potwierdzenie", `Usunąć "${name}" z chmury?`, [
+                    { 
+                        text: "TAK, USUŃ", class: "bg-red-500 text-white hover:bg-red-600", 
+                        cb: async () => {
+                            showPopup("Usuwanie...", "Aktualizacja bazy...", []);
+                            delete localRecipes[name];
+                            await DB.save(KEY_RECIPES, localRecipes);
+                            document.getElementById('inp_name').value = "";
+                            closePopup();
+                            showPopup("Gotowe", "Receptura usunięta.", [{text:"OK", cb: closePopup}]);
+                        }
+                    },
+                    { text: "ANULUJ", cb: closePopup }
+                ]);
+            };
+
+            function loadRecipeToForm(data) {
+                document.getElementById('inp_name').value = data.name || "";
+                document.getElementById('sel_membran').value = data.membran;
+                document.getElementById('sel_modul').value = data.modul;
+                document.getElementById('sel_zas').value = data.zas;
+                document.getElementById('sel_trasa_p').value = data.trasa_p;
+                document.getElementById('sel_trasa_r').value = data.trasa_r;
+                if (feedSelect) {
+                    feedSelect.value = data.pump_feed;
+                    updateFeed();
+                    if(data.val_pressure) inpPressure.value = data.val_pressure;
+                    if(data.val_level) inpLevel.value = data.val_level;
+                    if(data.val_flow) inpFlow.value = data.val_flow;
+                }
+                if (circSelect) {
+                    circSelect.value = data.pump_circ;
+                    updateCirc();
+                    if(data.val_rpm) inpRpm.value = data.val_rpm;
+                }
+                document.getElementById('inp_al_perm_min').value = data.al_p_min || "";
+                document.getElementById('inp_al_perm_max').value = data.al_p_max || "";
+                document.getElementById('inp_al_ret_min').value = data.al_r_min || "";
+                document.getElementById('inp_al_ret_max').value = data.al_r_max || "";
+                document.getElementById('inp_al_temp_min').value = data.al_t_min || "";
+                document.getElementById('inp_al_temp_max').value = data.al_t_max || "";
+            }
+        }
+
+        // --- UI HELPERS ---
+        function showPopup(title, text, buttons) {
+            popupHeader.innerText = title; popupText.innerText = text;
+            popupButtons.innerHTML = ''; popup.classList.remove('hidden');
+            buttons.forEach(btnConfig => {
+                const btn = document.createElement('button');
+                btn.className = `px-4 py-2 border border-gray-500 rounded font-bold shadow-sm active:translate-y-1 ${btnConfig.class || 'bg-gray-200 hover:bg-gray-300'}`;
+                btn.innerText = btnConfig.text; btn.onclick = btnConfig.cb;
+                popupButtons.appendChild(btn);
+            });
+        }
+        function closePopup() { popup.classList.add('hidden'); }
+        
+        function addRightPanelItem(el, domElement) {
+            const item = document.createElement('div');
+            item.className = "p-3 bg-slate-50 border border-slate-200 rounded text-sm hover:bg-blue-50 transition-colors cursor-help";
+            const title = document.createElement('div');
+            title.className = "font-bold text-slate-700 mb-1";
+            let name = el.label || el.placeholder || (el.options ? 'Lista wyboru' : 'Obiekt');
+            if (el.type === 'text') return; 
+            title.innerText = `[${el.type.toUpperCase()}] "${name}"`;
+            const desc = document.createElement('div');
+            desc.className = "text-slate-600";
+            desc.innerText = el.actionDescription;
+            if (el.targetScreen) {
+                const target = document.createElement('div');
+                target.className = "text-blue-600 text-xs mt-1 font-medium";
+                target.innerText = `➔ Przekierowuje do Ekranu ${el.targetScreen}`;
+                desc.appendChild(target);
+            }
+            item.appendChild(title); item.appendChild(desc);
+            item.addEventListener('mouseenter', () => { if(domElement) { domElement.style.outline = '2px solid red'; domElement.style.boxShadow = '0 0 10px red'; } });
+            item.addEventListener('mouseleave', () => { if(domElement) { domElement.style.outline = ''; domElement.style.boxShadow = ''; } });
+            objectsList.appendChild(item);
+        }
+
+        function showTooltip(e, text) { tooltipContent.innerText = text; tooltip.style.display = 'block'; moveTooltip(e); }
+        function hideTooltip() { tooltip.style.display = 'none'; }
+        function moveTooltip(e) { tooltip.style.left = (e.pageX + 15) + 'px'; tooltip.style.top = (e.pageY + 15) + 'px'; }
+
+        initApp();
+    </script>
+</body>
+</html>
