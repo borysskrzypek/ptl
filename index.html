@@ -273,30 +273,44 @@
         let localNotes = {};
         let currentScreenId = 1;
 
-        // --- BAZA DANYCH (CZYSTY FETCH) ---
+        // --- BAZA DANYCH (Z LOCALSTORAGE FALLBACK) ---
         const DB = {
             async get(keyName) {
                 try {
                     const q = JSON.stringify({ key: keyName });
+                    // Timeout dla fetch - 3 sekundy
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 3000);
+
                     const res = await fetch(`${CONFIG.url}?q=${q}`, {
                         method: 'GET',
+                        signal: controller.signal,
                         headers: { 
                             'x-apikey': CONFIG.apiKey,
                             'content-type': 'application/json',
                             'cache-control': 'no-cache'
                         }
                     });
+                    clearTimeout(timeoutId);
                     
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) {
+                        let msg = `HTTP ${res.status}`;
+                        throw new Error(msg);
+                    }
                     const json = await res.json();
                     return (json && json.length > 0) ? { id: json[0]._id, data: json[0].value } : null;
                 } catch (e) {
-                    console.error("DB Get Error:", e);
+                    console.warn(`DB Get Error (${keyName}):`, e);
                     throw e;
                 }
             },
 
             async save(keyName, dataObj) {
+                // Zawsze zapisz lokalnie
+                try {
+                    localStorage.setItem(keyName, JSON.stringify(dataObj));
+                } catch(err) { console.error("LocalStorage Save Error:", err); }
+
                 try {
                     const existing = await this.get(keyName);
                     const payload = { key: keyName, value: dataObj };
@@ -323,33 +337,65 @@
         const globalLoader = document.getElementById('globalLoader');
 
         async function initApp() {
+            // Domyślne dane
+            const defaultRecipes = {
+                "Standard_MF_1": {
+                    name: "Standard_MF_1", membran: "MF", modul: "Lewy", zas: "TC1",
+                    trasa_p: "Bufor 2", trasa_r: "Bufor 1",
+                    pump_feed: "ciśnienie", val_pressure: "3.5",
+                    pump_circ: "Stała wartość", val_rpm: "80",
+                    al_p_min: "100", al_p_max: "500"
+                }
+            };
+
+            let isOffline = false;
+
+            // Próba pobrania z bazy
             try {
                 const recData = await DB.get(KEY_RECIPES);
                 const noteData = await DB.get(KEY_NOTES);
 
-                // Przywracamy Twoje domyślne dane
-                const defaultRecipes = {
-                    "Standard_MF_1": {
-                        name: "Standard_MF_1", membran: "MF", modul: "Lewy", zas: "TC1", 
-                        trasa_p: "Bufor 2", trasa_r: "Bufor 1",
-                        pump_feed: "ciśnienie", val_pressure: "3.5",
-                        pump_circ: "Stała wartość", val_rpm: "80",
-                        al_p_min: "100", al_p_max: "500"
-                    }
-                };
+                if (recData) {
+                    localRecipes = recData.data;
+                    localStorage.setItem(KEY_RECIPES, JSON.stringify(localRecipes)); // Update local cache
+                } else {
+                    localRecipes = defaultRecipes;
+                    await DB.save(KEY_RECIPES, localRecipes);
+                }
 
-                localRecipes = recData ? recData.data : defaultRecipes;
-                localNotes = noteData ? noteData.data : {};
+                if (noteData) {
+                    localNotes = noteData.data;
+                    localStorage.setItem(KEY_NOTES, JSON.stringify(localNotes)); // Update local cache
+                } else {
+                    localNotes = {};
+                    await DB.save(KEY_NOTES, localNotes);
+                }
 
-                if (!recData) await DB.save(KEY_RECIPES, localRecipes);
-                if (!noteData) await DB.save(KEY_NOTES, localNotes);
-
-                globalLoader.style.display = 'none';
-                renderScreen(1);
             } catch (e) {
-                document.getElementById('errorMsg').innerText = "Błąd połączenia z bazą!\nUpewnij się, że w RestDB włączony jest CORS (*).";
-                document.getElementById('errorMsg').classList.remove('hidden');
+                console.log("Przejście w tryb OFFLINE (Błąd połączenia/CORS/Limit)");
+                isOffline = true;
+
+                // Ładowanie z LocalStorage lub Defaults
+                const cachedRecipes = localStorage.getItem(KEY_RECIPES);
+                localRecipes = cachedRecipes ? JSON.parse(cachedRecipes) : defaultRecipes;
+
+                const cachedNotes = localStorage.getItem(KEY_NOTES);
+                localNotes = cachedNotes ? JSON.parse(cachedNotes) : {};
             }
+
+            // UI Update
+            if (isOffline) {
+                const dbStatus = document.getElementById('dbStatus');
+                if(dbStatus) {
+                    dbStatus.className = "flex items-center gap-2 text-xs text-orange-400 font-bold";
+                    dbStatus.innerHTML = '<span class="w-2 h-2 rounded-full bg-orange-500"></span> OFFLINE (Lokalnie)';
+                }
+                // Pokaż powiadomienie o trybie offline w tooltipie lub console, ale nie blokuj
+                console.warn("Aplikacja działa w trybie Offline.");
+            }
+
+            globalLoader.style.display = 'none';
+            renderScreen(1);
         }
 
         // --- NOTATKI ---
