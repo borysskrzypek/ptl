@@ -258,10 +258,11 @@
     </div>
 
     <script>
-        // --- KONFIGURACJA RESTDB (WERSJA GITHUB - BEZ PROXY) ---
+        // --- KONFIGURACJA RESTDB (WERSJA GITHUB - Z PROXY) ---
         const CONFIG = {
             apiKey: "ef58da96be89096378f21c379648f1b09861b", 
-            url: "https://hmitpl-e859.restdb.io/rest/storage" 
+            // Używamy corsproxy.io aby obejść problem braku nagłówków CORS przy błędzie 429
+            url: "https://corsproxy.io/?https://hmitpl-e859.restdb.io/rest/storage"
         };
         // --------------------------------------------------------
 
@@ -287,7 +288,15 @@
                         }
                     });
                     
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    if (!res.ok) {
+                        let msg = `HTTP ${res.status}`;
+                        try {
+                            const errJson = await res.json();
+                            if(errJson && errJson.msg) msg += `: ${errJson.msg}`;
+                            else if(errJson && errJson.message) msg += `: ${errJson.message}`;
+                        } catch(jsonErr) {}
+                        throw new Error(msg);
+                    }
                     const json = await res.json();
                     return (json && json.length > 0) ? { id: json[0]._id, data: json[0].value } : null;
                 } catch (e) {
@@ -347,7 +356,16 @@
                 globalLoader.style.display = 'none';
                 renderScreen(1);
             } catch (e) {
-                document.getElementById('errorMsg').innerText = "Błąd połączenia z bazą!\nUpewnij się, że w RestDB włączony jest CORS (*).";
+                console.error("Init App Error:", e);
+                let msg = "Błąd połączenia z bazą!";
+                if (e.message.includes("429")) {
+                    msg = "Limit zapytań do bazy wyczerpany (błąd 429).\nSpróbuj później lub odczekaj.";
+                } else if (e.message.includes("Failed to fetch")) {
+                     msg = "Błąd sieci (CORS lub brak internetu).\nSprawdź konsolę (F12) po więcej szczegółów.";
+                } else {
+                    msg += `\n${e.message}`;
+                }
+                document.getElementById('errorMsg').innerText = msg;
                 document.getElementById('errorMsg').classList.remove('hidden');
             }
         }
